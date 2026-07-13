@@ -74,6 +74,33 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // --- Functions ---
 
+    // 결과 셀에는 AI 응답과 파일명 유래 학번이 들어가므로, innerHTML 템플릿에
+    // 그대로 끼워 넣으면 마크업이 실행될 수 있다. 삽입 전 항상 이스케이프한다.
+    function escapeHtml(value) {
+        return String(value).replace(/[&<>"']/g, ch => ({
+            '&': '&amp;',
+            '<': '&lt;',
+            '>': '&gt;',
+            '"': '&quot;',
+            "'": '&#39;'
+        })[ch]);
+    }
+
+    function sleep(ms) {
+        return new Promise(resolve => setTimeout(resolve, ms));
+    }
+
+    // 429(레이트리밋)·5xx·네트워크 단절 시 지수 백오프 + jitter.
+    // 한 반 30명을 순차 생성하는 중 일시적 오류로 특정 학생만 실패하는 것을 막는다.
+    function backoffDelayMs(attempt, retryAfterHeader) {
+        if (retryAfterHeader) {
+            const asNum = Number(retryAfterHeader);
+            if (Number.isFinite(asNum) && asNum >= 0) return Math.min(asNum * 1000, 20000);
+        }
+        const expo = 1000 * Math.pow(2, Math.max(0, attempt - 1));
+        return Math.min(expo, 8000) + Math.random() * 500;
+    }
+
     function resetAllData() {
         if (confirm('정말로 모든 생성 결과를 초기화하시겠습니까? 이 작업은 되돌릴 수 없습니다.')) {
             resultSection.classList.add('hidden');
@@ -174,6 +201,26 @@ document.addEventListener('DOMContentLoaded', () => {
     async function processData(data) {
         if (!data.length) return;
 
+        // 학번 중복 방지: studentData와 row-${id}가 학번을 키로 쓰므로, 같은 학번이
+        // 두 번 들어오면 경고 없이 덮어써진다. 첫 항목만 남기고 중복을 걸러낸다.
+        const seenIds = new Set();
+        const duplicateIds = [];
+        const uniqueData = [];
+        for (const item of data) {
+            if (!item.id) continue;
+            if (seenIds.has(item.id)) {
+                duplicateIds.push(item.id);
+                continue;
+            }
+            seenIds.add(item.id);
+            uniqueData.push(item);
+        }
+        if (duplicateIds.length) {
+            alert(`중복된 학번이 있어 각 학번의 첫 번째 자료만 사용합니다: ${[...new Set(duplicateIds)].join(', ')}`);
+        }
+        data = uniqueData;
+        if (!data.length) return;
+
         resetUI();
         progressSection.classList.remove('hidden');
         resultSection.classList.remove('hidden');
@@ -220,10 +267,12 @@ document.addEventListener('DOMContentLoaded', () => {
     function addResultRow(studentId, content) {
         const row = document.createElement('tr');
         row.id = `row-${studentId}`;
+        const safeId = escapeHtml(studentId);
+        const safeContent = escapeHtml(content);
         row.innerHTML = `
-            <td class="px-4 py-3 whitespace-nowrap text-sm font-medium text-slate-900">${studentId}</td>
+            <td class="px-4 py-3 whitespace-nowrap text-sm font-medium text-slate-900">${safeId}</td>
             <td class="px-4 py-3 whitespace-nowrap text-sm text-slate-500">
-                <select class="level-select p-1 border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-violet-500" data-id="${studentId}">
+                <select class="level-select p-1 border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-violet-500" data-id="${safeId}">
                     <option value="상">상</option>
                     <option value="중상">중상</option>
                     <option value="중" selected>중</option>
@@ -232,15 +281,15 @@ document.addEventListener('DOMContentLoaded', () => {
                 </select>
             </td>
             <td class="px-4 py-3 text-sm text-slate-700 whitespace-pre-wrap">
-                <div class="content-display">${content}</div>
+                <div class="content-display">${safeContent}</div>
                 <textarea class="content-edit hidden w-full p-1 border rounded-md resize-none overflow-hidden"></textarea>
             </td>
             <td class="px-4 py-3 whitespace-nowrap text-sm font-medium align-middle">
                 <div class="flex items-center space-x-3">
-                    <button class="edit-btn text-pink-500 hover:text-pink-700" data-id="${studentId}"><i class="fas fa-pencil-alt text-xl"></i></button>
-                    <button class="save-btn text-emerald-500 hover:text-emerald-700 hidden" data-id="${studentId}"><i class="fas fa-check text-xl"></i></button>
-                    <button class="details-btn text-violet-500 hover:text-violet-700" data-id="${studentId}"><i class="fas fa-search-plus text-xl"></i></button>
-                    <button class="delete-btn text-red-500 hover:text-red-700" data-id="${studentId}"><i class="fas fa-trash-alt text-xl"></i></button>
+                    <button class="edit-btn text-pink-500 hover:text-pink-700" data-id="${safeId}"><i class="fas fa-pencil-alt text-xl"></i></button>
+                    <button class="save-btn text-emerald-500 hover:text-emerald-700 hidden" data-id="${safeId}"><i class="fas fa-check text-xl"></i></button>
+                    <button class="details-btn text-violet-500 hover:text-violet-700" data-id="${safeId}"><i class="fas fa-search-plus text-xl"></i></button>
+                    <button class="delete-btn text-red-500 hover:text-red-700" data-id="${safeId}"><i class="fas fa-trash-alt text-xl"></i></button>
                 </div>
             </td>
         `;
@@ -262,8 +311,8 @@ document.addEventListener('DOMContentLoaded', () => {
     function addErrorRow(studentId, errorMessage) {
         const row = document.createElement('tr');
         row.innerHTML = `
-            <td class="px-4 py-3 whitespace-nowrap text-sm font-medium text-red-600">${studentId}</td>
-            <td class="px-4 py-3 text-sm text-red-600" colspan="3">${errorMessage}</td>
+            <td class="px-4 py-3 whitespace-nowrap text-sm font-medium text-red-600">${escapeHtml(studentId)}</td>
+            <td class="px-4 py-3 text-sm text-red-600" colspan="3">${escapeHtml(errorMessage)}</td>
         `;
         resultTableBody.appendChild(row);
     }
@@ -364,30 +413,47 @@ document.addEventListener('DOMContentLoaded', () => {
 
     async function callGenerativeAPI(fileContent, level, isReasoning = false) {
         const prompt = isReasoning ? fileContent : buildPrompt(fileContent, level);
+        const maxRetries = 3;
+        const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 504]);
+        let lastError = null;
 
-        try {
-            const response = await fetch('/.netlify/functions/generate', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                },
-                body: JSON.stringify({
-                    prompt: prompt
-                })
-            });
+        for (let attempt = 0; attempt <= maxRetries; attempt++) {
+            let response;
+            try {
+                response = await fetch('/.netlify/functions/generate', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({
+                        prompt: prompt
+                    })
+                });
+            } catch (networkError) {
+                // fetch 자체가 실패(네트워크 단절 등)한 경우 재시도.
+                lastError = networkError;
+                if (attempt < maxRetries) {
+                    await sleep(backoffDelayMs(attempt + 1));
+                    continue;
+                }
+                console.error("API Call Error:", networkError);
+                throw new Error('서버에 연결할 수 없습니다. 잠시 후 다시 시도해주세요.');
+            }
 
             if (!response.ok) {
-                const errorData = await response.json();
+                if (RETRYABLE_STATUS.has(response.status) && attempt < maxRetries) {
+                    await sleep(backoffDelayMs(attempt + 1, response.headers.get('retry-after')));
+                    continue;
+                }
+                const errorData = await response.json().catch(() => ({}));
                 throw new Error(errorData.error || 'API 요청에 실패했습니다.');
             }
 
             const data = await response.json();
             return data.result ? data.result.trim() : '결과를 생성하지 못했습니다.';
-
-        } catch (error) {
-            console.error("API Call Error:", error);
-            throw error;
         }
+
+        throw lastError || new Error('API 요청에 실패했습니다.');
     }
 
     function buildPrompt(fileContent, level) {
@@ -418,7 +484,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 break;
             case '하':
             case '중하':
-                levelInstruction = '활동에 참여했다다는 사실을 중심으로 단순하고 간결하게 기록해주세요. 분량은 100자에서 200자 내외로 작성해주세요.';
+                levelInstruction = '활동에 참여했다는 사실을 중심으로 단순하고 간결하게 기록해주세요. 분량은 100자에서 200자 내외로 작성해주세요.';
                 break;
         }
 

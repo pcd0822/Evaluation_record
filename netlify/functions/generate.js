@@ -1,4 +1,4 @@
-// OpenAI API 요청을 처리할 서버리스 함수
+// Claude(Anthropic) Messages API 요청을 처리할 서버리스 함수
 exports.handler = async function (event, context) {
     // POST 요청만 허용
     if (event.httpMethod !== 'POST') {
@@ -8,8 +8,8 @@ exports.handler = async function (event, context) {
         };
     }
 
-    // Netlify 환경 변수에서 API 키를 가져옴
-    const apiKey = process.env.OPENAI_API_KEY;
+    // Netlify 환경 변수에서 Anthropic API 키를 가져옴
+    const apiKey = process.env.ANTHROPIC_API_KEY;
 
     if (!apiKey) {
         return {
@@ -28,30 +28,34 @@ exports.handler = async function (event, context) {
             };
         }
 
-        const response = await fetch('https://api.openai.com/v1/chat/completions', {
+        const response = await fetch('https://api.anthropic.com/v1/messages', {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
-                'Authorization': `Bearer ${apiKey}`
+                'x-api-key': apiKey,
+                'anthropic-version': '2023-06-01'
             },
+            // Opus 4.8은 temperature/top_p/top_k를 받지 않으므로(400) 전달하지 않는다.
+            // 어조·문체는 프롬프트로 지시한다. max_tokens는 필수 값.
             body: JSON.stringify({
-                model: 'gpt-4o',
-                messages: [{ role: 'user', content: prompt }],
-                temperature: 0.7,
+                model: 'claude-opus-4-8',
+                max_tokens: 2048,
+                messages: [{ role: 'user', content: prompt }]
             })
         });
 
         if (!response.ok) {
-            const errorData = await response.json();
-            console.error('OpenAI API Error:', errorData);
+            const errorData = await response.json().catch(() => ({}));
+            console.error('Anthropic API Error:', errorData);
             return {
                 statusCode: response.status,
-                body: JSON.stringify({ error: `OpenAI API 요청 실패: ${errorData.error?.message || response.statusText}` })
+                body: JSON.stringify({ error: `Claude API 요청 실패: ${errorData.error?.message || response.statusText}` })
             };
         }
 
         const data = await response.json();
-        const resultText = data.choices[0]?.message?.content;
+        // Messages API 응답: content 배열의 text 블록에 결과가 담긴다.
+        const resultText = data.content?.find(block => block.type === 'text')?.text;
 
         return {
             statusCode: 200,
