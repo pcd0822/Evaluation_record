@@ -19,7 +19,10 @@ exports.handler = async function (event, context) {
     }
 
     try {
-        const { prompt } = JSON.parse(event.body);
+        const { prompt, maxTokens } = JSON.parse(event.body);
+        // 평가기준 생성처럼 응답이 긴 요청만 한도를 올려 보낸다(256~4096 사이로 제한, 기본 2048)
+        const requested = Number(maxTokens);
+        const outputLimit = Number.isFinite(requested) ? Math.min(Math.max(Math.round(requested), 256), 4096) : 2048;
 
         if (!prompt) {
              return {
@@ -39,7 +42,7 @@ exports.handler = async function (event, context) {
             // 어조·문체는 프롬프트로 지시한다. max_tokens는 필수 값.
             body: JSON.stringify({
                 model: 'claude-opus-4-8',
-                max_tokens: 2048,
+                max_tokens: outputLimit,
                 messages: [{ role: 'user', content: prompt }]
             })
         });

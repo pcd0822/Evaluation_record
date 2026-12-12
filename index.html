@@ -12,6 +12,8 @@
     <script>
         pdfjsLib.GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.10.377/pdf.worker.min.js`;
     </script>
+    <!-- JSZip: docx-preview 가 쓰고, hwpx(평가계획서) 본문을 읽을 때도 쓴다 -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
     <script src="https://unpkg.com/docx-preview@0.1.15/dist/docx-preview.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
     <style>
@@ -101,7 +103,7 @@
             <div class="space-y-4">
                 <div>
                     <label for="curriculum-info" class="block text-sm font-medium text-slate-700">관련 교육과정 성취기준 / 단원명 / 학습주제</label>
-                    <input type="text" id="curriculum-info" class="mt-1 block w-full px-3 py-2 border border-slate-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent">
+                    <textarea id="curriculum-info" rows="2" class="mt-1 block w-full px-3 py-2 border border-slate-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"></textarea>
                 </div>
                 <div>
                     <label for="class-activity-info" class="block text-sm font-medium text-slate-700">수업(활동) 내용 소개</label>
@@ -138,9 +140,60 @@
                     <textarea id="guidelines" rows="3" class="mt-1 block w-full px-3 py-2 border border-slate-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-violet-500 focus:border-transparent"></textarea>
                 </div>
                 <div>
+                    <label for="byte-limit" class="block text-sm font-medium text-slate-700">바이트 한도 (결과의 바이트 표시와, 채점기준 사용 시 수준별 분량의 기준)</label>
+                    <input type="number" id="byte-limit" value="1500" min="300" step="50" class="mt-1 block w-40 px-3 py-2 border border-slate-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-violet-500 focus:border-transparent">
+                </div>
+                <div>
                     <label for="start-phrase" class="block text-sm font-medium text-slate-700">특기사항 입력 시 시작 문구</label>
                     <input type="text" id="start-phrase" placeholder="예시: 문학작품 비평하기 활동을 통해~" class="mt-1 block w-full px-3 py-2 border border-slate-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-violet-500 focus:border-transparent">
                 </div>
+            </div>
+        </section>
+
+        <!-- 채점기준 (교과세특에서만 보인다. 비워 두면 기존 방식으로 생성) -->
+        <section id="rubric-section" class="interactive-section mb-8 p-6 bg-white rounded-2xl shadow-lg">
+            <div class="flex items-center mb-2">
+                <i class="fas fa-ruler-combined text-violet-500 text-xl mr-3"></i>
+                <h2 class="text-2xl font-bold">채점기준</h2>
+                <span id="rubric-count" class="ml-3 text-sm text-slate-500"></span>
+            </div>
+            <p class="text-slate-600 mb-4 text-sm">평가계획서를 올리면 수행평가 활동별로 성취기준, 수업활동 개요, 수준별 평가기준을 만들어 채웁니다. 표에 남은 내용이 최종 기준이며, 학생별 수준은 AI가 활동 기록을 이 기준과 대조해 판정합니다.</p>
+            <div class="flex flex-wrap items-center gap-3 mb-3">
+                <button type="button" id="rubric-upload-btn" class="bg-violet-500 text-white font-semibold py-2 px-4 rounded-md hover:bg-violet-600 transition-colors disabled:opacity-50">
+                    <i class="fas fa-file-upload mr-2"></i>평가계획서 올리기
+                </button>
+                <input type="file" id="rubric-file-input" class="hidden" accept=".hwpx,.hwp,.pdf,.docx,.txt">
+                <span class="text-sm text-slate-500">hwpx, pdf, docx · 이 칸으로 끌어다 놓아도 됩니다 (hwp는 한글에서 hwpx로 저장한 뒤 올려 주세요)</span>
+            </div>
+            <textarea id="rubric-source" rows="4" placeholder="또는 평가계획서의 채점기준 표를 그대로 붙여넣기" class="block w-full px-3 py-2 border border-slate-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-violet-500 focus:border-transparent text-sm"></textarea>
+            <div class="flex flex-wrap items-center gap-3 mt-3">
+                <button type="button" id="rubric-generate-btn" class="bg-indigo-500 text-white font-semibold py-2 px-4 rounded-md hover:bg-indigo-600 transition-colors disabled:opacity-50">
+                    <i class="fas fa-magic mr-2"></i>평가기준 만들기
+                </button>
+                <button type="button" id="rubric-add-row" class="border border-slate-300 text-slate-700 font-semibold py-2 px-4 rounded-md hover:bg-slate-100 transition-colors">
+                    <i class="fas fa-plus mr-2"></i>평가요소 추가
+                </button>
+                <button type="button" class="export-xlsx-btn border border-emerald-400 text-emerald-700 font-semibold py-2 px-4 rounded-md hover:bg-emerald-50 transition-colors">
+                    <i class="fas fa-file-excel mr-2"></i>입력 기록 엑셀로 저장
+                </button>
+                <span id="rubric-msg" class="text-sm text-slate-500"></span>
+            </div>
+            <div id="rubric-activities" class="hidden flex flex-wrap items-center gap-2 mt-4"></div>
+            <div class="overflow-x-auto mt-3 border border-slate-200 rounded-lg">
+                <table class="w-full" style="min-width: 960px;">
+                    <thead class="bg-slate-50">
+                        <tr class="text-left text-xs font-medium text-slate-500">
+                            <th class="px-3 py-2" style="width: 150px;">평가요소</th>
+                            <th class="px-3 py-2">상</th>
+                            <th class="px-3 py-2">중상</th>
+                            <th class="px-3 py-2">중</th>
+                            <th class="px-3 py-2">중하</th>
+                            <th class="px-3 py-2">하</th>
+                            <th class="px-3 py-2" style="width: 44px;"></th>
+                        </tr>
+                    </thead>
+                    <tbody id="rubric-body"></tbody>
+                </table>
             </div>
         </section>
 
@@ -215,6 +268,9 @@
                         <h2 class="text-2xl font-bold">생성 결과</h2>
                     </div>
                     <div class="flex items-center space-x-2">
+                        <button type="button" class="export-xlsx-btn bg-emerald-500 text-white font-semibold py-2 px-4 rounded-md hover:bg-emerald-600 transition-colors">
+                            <i class="fas fa-file-excel mr-2"></i>엑셀로 저장
+                        </button>
                         <button id="reset-data" class="bg-red-500 text-white font-semibold py-2 px-4 rounded-md hover:bg-red-600 transition-colors">
                             <i class="fas fa-sync-alt mr-2"></i>자료 초기화
                         </button>
@@ -256,6 +312,7 @@
                             <div class="mt-3 text-center sm:mt-0 sm:ml-4 sm:text-left w-full">
                                 <h3 class="text-lg leading-6 font-medium text-slate-900" id="modal-title">상세 분석 (학번: <span id="modal-student-id"></span>)</h3>
                                 <div class="mt-4">
+                                    <div id="modal-levels" class="hidden mb-4"></div>
                                     <h4 class="font-semibold">AI 생성 근거</h4>
                                     <p id="modal-ai-reasoning" class="text-sm text-slate-600 mt-1 whitespace-pre-wrap"></p>
                                     <h4 class="font-semibold mt-4">참조한 원본 내용</h4>
